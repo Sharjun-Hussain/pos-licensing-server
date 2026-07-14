@@ -230,6 +230,84 @@ exports.reset = async (req, res) => {
 };
 
 /**
+ * Renews a license by extending the expiry date.
+ * If the license is still active, extends from the current expiry.
+ * If already expired, extends from today.
+ */
+exports.renew = async (req, res) => {
+    const { licenseKey, additionalMonths, lifetime } = req.body;
+
+    if (!licenseKey) {
+        return res.status(400).json({ success: false, message: 'License key is required.' });
+    }
+
+    try {
+        const license = await License.findOne({ where: { key: licenseKey } });
+
+        if (!license) {
+            return res.status(404).json({ success: false, message: 'License key not found.' });
+        }
+
+        if (license.status === 'revoked') {
+            return res.status(403).json({ success: false, message: 'Cannot renew a revoked license.' });
+        }
+
+        const previousExpiry = license.expiry;
+
+        if (lifetime === true) {
+            // Lifetime: clear the expiry entirely
+            license.expiry = null;
+            license.billingCycle = 'Lifetime';
+            license.status = 'active';
+            await license.save();
+
+            await logActivity(req, license, 'renew', 'success',
+                `License upgraded to Lifetime. Previous expiry: ${previousExpiry ? new Date(previousExpiry).toLocaleDateString() : 'N/A'}`
+            );
+            console.log(`♾ Upgraded to Lifetime: ${licenseKey}`);
+            return res.json({
+                success: true,
+                message: 'License upgraded to Lifetime successfully.',
+                newExpiry: null,
+                previousExpiry: previousExpiry
+            });
+        }
+
+        const months = parseInt(additionalMonths) || 12;
+        if (months < 1 || months > 120) {
+            return res.status(400).json({ success: false, message: 'Additional months must be between 1 and 120.' });
+        }
+
+        // Extend from current expiry if still in the future, otherwise extend from today
+        const baseDate = (license.expiry && new Date(license.expiry) > new Date())
+            ? new Date(license.expiry)
+            : new Date();
+
+        baseDate.setMonth(baseDate.getMonth() + months);
+
+        license.expiry = baseDate;
+        license.status = 'active';
+        await license.save();
+
+        await logActivity(req, license, 'renew', 'success',
+            `License renewed for ${months} month(s). Previous expiry: ${previousExpiry ? new Date(previousExpiry).toLocaleDateString() : 'N/A'} → New expiry: ${baseDate.toLocaleDateString()}`
+        );
+
+        console.log(`🔁 Renewed: ${licenseKey} for ${months} month(s). New expiry: ${baseDate.toISOString()}`);
+        return res.json({
+            success: true,
+            message: `License renewed successfully for ${months} month(s).`,
+            newExpiry: baseDate.toISOString(),
+            previousExpiry: previousExpiry
+        });
+
+    } catch (err) {
+        console.error('Renewal error:', err);
+        return res.status(500).json({ success: false, message: 'Failed to renew license.' });
+    }
+};
+
+/**
  * Fetches all activation logs for the Admin Dashboard
  */
 exports.logs = async (req, res) => {

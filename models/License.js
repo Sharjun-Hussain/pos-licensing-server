@@ -41,7 +41,7 @@ const License = sequelize.define('License', {
     },
     expiry: {
         type: DataTypes.DATE,
-        allowNull: false
+        allowNull: true   // null = Lifetime license (no expiry)
     }
 });
 

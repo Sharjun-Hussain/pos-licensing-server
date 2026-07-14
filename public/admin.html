@@ -268,6 +268,68 @@
         </main>
     </div>
 
+    <!-- Renew License Modal -->
+    <div id="renew-modal" class="hidden fixed inset-0 z-[150] flex items-center justify-center bg-slate-950/80 backdrop-blur-md p-4">
+        <div class="glass relative p-8 rounded-3xl w-full max-w-md border border-white/10 shadow-2xl shadow-emerald-900/30 overflow-hidden">
+            <!-- Decorative glow -->
+            <div class="absolute -top-20 -right-20 w-40 h-40 bg-emerald-500/15 rounded-full blur-[60px] pointer-events-none"></div>
+            <div class="absolute -bottom-20 -left-20 w-40 h-40 bg-blue-500/10 rounded-full blur-[60px] pointer-events-none"></div>
+
+            <div class="relative z-10">
+                <div class="flex items-center gap-4 mb-6">
+                    <div class="w-12 h-12 bg-emerald-500/10 rounded-2xl flex items-center justify-center border border-emerald-500/20">
+                        <i class="fas fa-calendar-plus text-emerald-400 text-xl"></i>
+                    </div>
+                    <div>
+                        <h3 class="text-xl font-bold text-white">Renew License</h3>
+                        <p class="text-xs text-slate-400 mt-0.5">Extend the subscription period</p>
+                    </div>
+                </div>
+
+                <!-- License Key (read-only display) -->
+                <div class="mb-5">
+                    <label class="block text-[10px] uppercase font-bold text-slate-500 mb-2 ml-1">License Key</label>
+                    <div class="bg-slate-950/80 border border-white/5 rounded-2xl px-5 py-4 font-mono text-emerald-400 font-bold text-sm tracking-wider" id="renew-key-display">—</div>
+                    <input type="hidden" id="renew-key-input">
+                </div>
+
+                <!-- Current Expiry -->
+                <div class="mb-5 bg-slate-950/50 border border-white/5 rounded-2xl px-5 py-4 flex items-center justify-between">
+                    <div>
+                        <p class="text-[10px] uppercase font-bold text-slate-500 mb-1">Current Expiry</p>
+                        <p id="renew-current-expiry" class="text-sm font-bold text-amber-400">—</p>
+                    </div>
+                    <i class="fas fa-arrow-right text-slate-700"></i>
+                    <div class="text-right">
+                        <p class="text-[10px] uppercase font-bold text-slate-500 mb-1">New Expiry</p>
+                        <p id="renew-new-expiry" class="text-sm font-bold text-emerald-400">—</p>
+                    </div>
+                </div>
+
+                <!-- Month Selector -->
+                <div class="mb-7">
+                    <label class="block text-[10px] uppercase font-bold text-slate-500 mb-3 ml-1">Extend By</label>
+                    <div class="grid grid-cols-4 gap-2" id="month-options">
+                        <button onclick="selectMonths(1)"  class="month-btn py-3 rounded-xl border border-white/10 text-sm font-bold text-slate-400 hover:border-emerald-500/50 hover:text-emerald-400 hover:bg-emerald-500/5 transition-all">1 Mo</button>
+                        <button onclick="selectMonths(3)"  class="month-btn py-3 rounded-xl border border-white/10 text-sm font-bold text-slate-400 hover:border-emerald-500/50 hover:text-emerald-400 hover:bg-emerald-500/5 transition-all">3 Mo</button>
+                        <button onclick="selectMonths(6)"  class="month-btn py-3 rounded-xl border border-white/10 text-sm font-bold text-slate-400 hover:border-emerald-500/50 hover:text-emerald-400 hover:bg-emerald-500/5 transition-all">6 Mo</button>
+                        <button onclick="selectMonths(12)" class="month-btn py-3 rounded-xl border border-emerald-500/50 text-sm font-bold text-emerald-400 bg-emerald-500/10 transition-all">1 Yr</button>
+                        <button onclick="selectMonths(24)" class="month-btn py-3 rounded-xl border border-white/10 text-sm font-bold text-slate-400 hover:border-emerald-500/50 hover:text-emerald-400 hover:bg-emerald-500/5 transition-all col-span-2">2 Years</button>
+                        <button onclick="selectMonths(0)"  class="month-btn py-3 rounded-xl border border-white/10 text-sm font-bold text-slate-400 hover:border-purple-500/50 hover:text-purple-400 hover:bg-purple-500/5 transition-all col-span-2" id="lifetime-btn">♾ Lifetime</button>
+                    </div>
+                </div>
+
+                <!-- Action Buttons -->
+                <div class="flex gap-3">
+                    <button onclick="closeRenewModal()" class="flex-1 py-4 rounded-2xl border border-white/10 text-slate-400 hover:bg-white/5 font-bold transition-all">Cancel</button>
+                    <button onclick="confirmRenew()" id="renew-confirm-btn" class="flex-1 btn-primary py-4 rounded-2xl font-bold text-white">
+                        <i class="fas fa-check mr-2"></i>Confirm Renewal
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <!-- Notification Toast Container -->
     <div id="toast-container" class="fixed bottom-10 right-10 z-[200] flex flex-col gap-3"></div>
 
@@ -416,9 +478,10 @@
                                 ${l.status}
                             </span>
                         </td>
-                        <td class="px-8 py-6 text-sm text-slate-400">${new Date(l.expiry).toLocaleDateString()}</td>
+                        <td class="px-8 py-6 text-sm">${l.expiry ? `<span class="text-slate-400">${new Date(l.expiry).toLocaleDateString()}</span>` : `<span class="text-purple-400 font-bold text-xs tracking-wider">♾ LIFETIME</span>`}</td>
                         <td class="px-8 py-6 text-right">
                             <div class="flex justify-end gap-2 opacity-0 group-hover:opacity-100 transition-all">
+                                <button onclick="openRenewModal('${l.key}', '${l.expiry}')" title="Renew License" class="w-9 h-9 rounded-lg bg-emerald-500/10 text-emerald-500 hover:bg-emerald-500 hover:text-white transition-all"><i class="fas fa-calendar-plus"></i></button>
                                 ${l.hwid ? `<button onclick="resetHWID('${l.key}')" title="Reset Hardware ID" class="w-9 h-9 rounded-lg bg-amber-500/10 text-amber-500 hover:bg-amber-500 hover:text-white transition-all"><i class="fas fa-rotate"></i></button>` : ''}
                                 <button class="w-9 h-9 rounded-lg bg-red-500/10 text-red-500 hover:bg-red-500 hover:text-white transition-all"><i class="fas fa-trash-can"></i></button>
                             </div>
@@ -486,6 +549,109 @@
                 loadLicenses();
             }
         }
+
+        // ─── Renew Modal Logic ────────────────────────────────────────────
+        let renewSelectedMonths = 12;
+        let renewCurrentExpiry = null;
+
+        function openRenewModal(key, expiryIso) {
+            renewSelectedMonths = 12;
+            renewCurrentExpiry = expiryIso && expiryIso !== 'null' ? new Date(expiryIso) : null;
+
+            document.getElementById('renew-key-display').textContent = key;
+            document.getElementById('renew-key-input').value = key;
+            document.getElementById('renew-current-expiry').textContent =
+                renewCurrentExpiry ? renewCurrentExpiry.toLocaleDateString() : 'No Expiry';
+
+            selectMonths(12); // default selection
+            document.getElementById('renew-modal').classList.remove('hidden');
+        }
+
+        function closeRenewModal() {
+            document.getElementById('renew-modal').classList.add('hidden');
+        }
+
+        function selectMonths(months) {
+            renewSelectedMonths = months;
+
+            // Update button highlights
+            document.querySelectorAll('.month-btn').forEach(btn => {
+                btn.classList.remove('border-emerald-500/50', 'text-emerald-400', 'bg-emerald-500/10',
+                                     'border-purple-500/50', 'text-purple-400', 'bg-purple-500/5');
+                btn.classList.add('border-white/10', 'text-slate-400');
+            });
+
+            // Find and highlight the clicked button
+            document.querySelectorAll('.month-btn').forEach(btn => {
+                const isLifetime = btn.id === 'lifetime-btn';
+                const btnMonths = isLifetime ? 0 : null;
+                if ((isLifetime && months === 0) || btn.textContent.trim().startsWith(months === 12 ? '1 Yr' :
+                    months === 24 ? '2 Y' : months === 6 ? '6' : months === 3 ? '3' : months === 1 ? '1 M' : '♾')) {
+                    if (isLifetime) {
+                        btn.classList.add('border-purple-500/50', 'text-purple-400', 'bg-purple-500/5');
+                    } else {
+                        btn.classList.add('border-emerald-500/50', 'text-emerald-400', 'bg-emerald-500/10');
+                    }
+                    btn.classList.remove('border-white/10', 'text-slate-400');
+                }
+            });
+
+            // Update new expiry preview
+            const newExpiryEl = document.getElementById('renew-new-expiry');
+            if (months === 0) {
+                newExpiryEl.textContent = 'Lifetime ♾';
+                newExpiryEl.className = 'text-sm font-bold text-purple-400';
+            } else {
+                const base = renewCurrentExpiry && renewCurrentExpiry > new Date()
+                    ? new Date(renewCurrentExpiry)
+                    : new Date();
+                base.setMonth(base.getMonth() + months);
+                newExpiryEl.textContent = base.toLocaleDateString();
+                newExpiryEl.className = 'text-sm font-bold text-emerald-400';
+            }
+        }
+
+        async function confirmRenew() {
+            const key = document.getElementById('renew-key-input').value;
+            const btn = document.getElementById('renew-confirm-btn');
+
+            btn.disabled = true;
+            btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-2"></i>Processing...';
+
+            try {
+                const body = renewSelectedMonths === 0
+                    ? { licenseKey: key, lifetime: true }
+                    : { licenseKey: key, additionalMonths: renewSelectedMonths };
+
+                const res = await fetch('/admin/renew', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+                    body: JSON.stringify(body)
+                });
+                const data = await res.json();
+
+                if (data.success) {
+                    closeRenewModal();
+                    const label = renewSelectedMonths === 0 ? 'Lifetime' : `${renewSelectedMonths} month(s)`;
+                    const expiryStr = data.newExpiry ? new Date(data.newExpiry).toLocaleDateString() : '♾ Lifetime';
+                    showToast(`✅ ${key} renewed for ${label}. New expiry: ${expiryStr}`);
+                    loadLicenses();
+                } else {
+                    showToast(data.message || 'Renewal failed.', 'error');
+                }
+            } catch (err) {
+                showToast('Network error during renewal.', 'error');
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = '<i class="fas fa-check mr-2"></i>Confirm Renewal';
+            }
+        }
+
+        // Close modal when clicking backdrop
+        document.getElementById('renew-modal').addEventListener('click', function(e) {
+            if (e.target === this) closeRenewModal();
+        });
+        // ─────────────────────────────────────────────────────────────────────
 
         if (token) initDashboard();
 
