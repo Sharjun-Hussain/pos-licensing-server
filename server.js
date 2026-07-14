@@ -8,6 +8,7 @@ const rateLimit = require('express-rate-limit');
 const sequelize = require('./config/db');
 
 const logger = require('./utils/logger');
+require('./services/backupService'); // Start Automated DB Backups
 const app = express();
 
 const SECRET_TOKEN = process.env.APP_SECRET_TOKEN || 'INZEEDO_SECURE_2026_PROD';
