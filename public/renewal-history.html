@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Renewal History — Inzeedo</title>
+    <link rel="icon" href="/favicon.png" type="image/png">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap');
+        :root { --primary: #10b981; --primary-glow: rgba(16,185,129,0.3); --bg: #020617; }
+        body { font-family: 'Outfit', sans-serif; background: var(--bg); color: #f8fafc; overflow-x: hidden; }
+        .glass { background: rgba(15,23,42,0.6); backdrop-filter: blur(16px); border: 1px solid rgba(255,255,255,0.08); box-shadow: 0 8px 32px rgba(0,0,0,0.37); }
+        .glow-bg { background: radial-gradient(circle at 50% 20%, #064e3b 0%, #020617 65%); }
+        ::-webkit-scrollbar { width: 6px; } ::-webkit-scrollbar-track { background: #020617; }
+        ::-webkit-scrollbar-thumb { background: #1e293b; border-radius: 10px; }
+        .stat-card { transition: all 0.3s ease; }
+        .stat-card:hover { transform: translateY(-4px); border-color: rgba(16,185,129,0.3) !important; }
+        .license-row { cursor: pointer; transition: background 0.2s; }
+        .license-row:hover { background: rgba(255,255,255,0.02); }
+        .timeline-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
+        .timeline-line { width: 2px; background: rgba(255,255,255,0.08); flex-shrink: 0; margin-left: 4px; }
+        .event-panel { display: none; }
+        .event-panel.open { display: table-row; }
+        @keyframes pulse-emerald {
+            0% { box-shadow: 0 0 0 0 rgba(16,185,129,0.4); }
+            70% { box-shadow: 0 0 0 10px rgba(16,185,129,0); }
+            100% { box-shadow: 0 0 0 0 rgba(16,185,129,0); }
+        }
+        .active-pulse { animation: pulse-emerald 2s infinite; }
+        .badge { font-size:10px; font-weight:700; text-transform:uppercase; letter-spacing:.5px; padding: 2px 8px; border-radius:99px; }
+        .btn-export { background: linear-gradient(135deg,#10b981,#059669); box-shadow: 0 4px 15px var(--primary-glow); transition: all .3s; }
+        .btn-export:hover { transform: translateY(-2px); box-shadow: 0 6px 20px rgba(16,185,129,.5); }
+        .expiring-flash { animation: expiring 1.5s ease-in-out infinite; }
+        @keyframes expiring { 0%,100% { opacity:1; } 50% { opacity:.5; } }
+        input[type=text]:focus, input[type=search]:focus, select:focus { outline:none; border-color: rgba(16,185,129,.6); }
+    </style>
+</head>
+<body class="min-h-screen glow-bg">
+
+    <!-- Auth Guard -->
+    <div id="auth-guard" class="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950">
+        <div class="text-center">
+            <div class="w-16 h-16 border-4 border-emerald-500/20 border-t-emerald-500 rounded-full animate-spin mx-auto mb-4"></div>
+            <p class="text-slate-400">Verifying session...</p>
+        </div>
+    </div>
+
+    <div id="app" class="hidden">
+        <!-- NAV -->
+        <nav class="glass border-b border-white/5 sticky top-0 z-50 px-4 sm:px-10 py-3 sm:py-5 flex justify-between items-center">
+            <div class="flex items-center gap-4">
+                <a href="admin.html" class="w-10 h-10 bg-slate-800 rounded-xl flex items-center justify-center hover:bg-emerald-500 transition-all text-white">
+                    <i class="fas fa-arrow-left"></i>
+                </a>
+                <div class="w-10 h-10 bg-emerald-500 rounded-xl flex items-center justify-center shadow-lg active-pulse">
+                    <i class="fas fa-history text-white text-sm"></i>
+                </div>
+                <div>
+                    <h1 class="text-lg font-bold">Renewal History</h1>
+                    <p class="text-[10px] text-emerald-500 uppercase tracking-widest font-bold">Full Lifecycle Audit</p>
+                </div>
+            </div>
+            <div class="flex items-center gap-3">
+                <button onclick="exportCSV()" class="btn-export px-5 py-2.5 rounded-xl text-white font-bold text-sm flex items-center gap-2">
+                    <i class="fas fa-file-csv"></i> Export CSV
+                </button>
+                <button onclick="loadHistory()" class="glass w-10 h-10 rounded-xl flex items-center justify-center text-slate-400 hover:text-emerald-400 transition-all">
+                    <i class="fas fa-rotate"></i>
+                </button>
+                <button onclick="logout()" class="w-10 h-10 rounded-xl bg-red-500/10 text-red-400 hover:bg-red-500 hover:text-white transition-all">
+                    <i class="fas fa-power-off"></i>
+                </button>
+            </div>
+        </nav>
+
+        <main class="p-4 sm:p-10 space-y-8">
+
+            <!-- Summary Stats -->
+            <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4" id="stats-row">
+                <div class="glass p-5 rounded-2xl text-center stat-card border border-white/5">
+                    <p class="text-[10px] text-slate-500 uppercase tracking-wider mb-1">Total Licenses</p>
+                    <span id="s-total" class="text-3xl font-black">—</span>
+                </div>
+                <div class="glass p-5 rounded-2xl text-center stat-card border border-emerald-500/20">
+                    <p class="text-[10px] text-emerald-500 uppercase tracking-wider mb-1">Active</p>
+                    <span id="s-active" class="text-3xl font-black text-emerald-400">—</span>
+                </div>
+                <div class="glass p-5 rounded-2xl text-center stat-card border border-blue-500/20">
+                    <p class="text-[10px] text-blue-400 uppercase tracking-wider mb-1">Total Renewals</p>
+                    <span id="s-renewals" class="text-3xl font-black text-blue-400">—</span>
+                </div>
+                <div class="glass p-5 rounded-2xl text-center stat-card border border-amber-500/20">
+                    <p class="text-[10px] text-amber-400 uppercase tracking-wider mb-1">Expiring ≤30d</p>
+                    <span id="s-expiring" class="text-3xl font-black text-amber-400">—</span>
+                </div>
+                <div class="glass p-5 rounded-2xl text-center stat-card border border-purple-500/20 col-span-2 sm:col-span-1">
+                    <p class="text-[10px] text-purple-400 uppercase tracking-wider mb-1">Lifetime</p>
+                    <span id="s-lifetime" class="text-3xl font-black text-purple-400">—</span>
+                </div>
+            </div>
+
+            <!-- Filters -->
+            <div class="glass rounded-2xl p-5 flex flex-col sm:flex-row gap-4 items-stretch sm:items-center">
+                <div class="relative flex-1">
+                    <i class="fas fa-search absolute left-4 top-1/2 -translate-y-1/2 text-slate-500 text-sm"></i>
+                    <input type="search" id="filter-search" placeholder="Search by key, org, or email..."
+                        class="w-full bg-slate-950/60 border border-white/5 rounded-xl pl-10 pr-4 py-3 text-sm transition-all"
+                        oninput="applyFilters()">
+                </div>
+                <select id="filter-status" onchange="applyFilters()"
+                    class="bg-slate-950/60 border border-white/5 rounded-xl px-4 py-3 text-sm font-bold min-w-[160px] transition-all">
+                    <option value="">All Statuses</option>
+                    <option value="active">Active</option>
+                    <option value="expired">Expired</option>
+                    <option value="pending">Pending</option>
+                    <option value="revoked">Revoked</option>
+                </select>
+                <select id="filter-billing" onchange="applyFilters()"
+                    class="bg-slate-950/60 border border-white/5 rounded-xl px-4 py-3 text-sm font-bold min-w-[160px] transition-all">
+                    <option value="">All Billing Cycles</option>
+                    <option value="Monthly">Monthly</option>
+                    <option value="Yearly">Yearly</option>
+                    <option value="Lifetime">Lifetime</option>
+                </select>
+                <select id="filter-sort" onchange="applyFilters()"
+                    class="bg-slate-950/60 border border-white/5 rounded-xl px-4 py-3 text-sm font-bold min-w-[180px] transition-all">
+                    <option value="org">Sort: Organization</option>
+                    <option value="expiry">Sort: Expiry (Soonest)</option>
+                    <option value="renewals">Sort: Most Renewals</option>
+                    <option value="created">Sort: Date Created</option>
+                </select>
+            </div>
+
+            <!-- Results Count -->
+            <div class="flex justify-between items-center px-1">
+                <p class="text-slate-500 text-sm"><span id="result-count" class="font-bold text-white">0</span> licenses shown</p>
+                <button onclick="expandAll()" class="text-xs text-emerald-500 hover:text-emerald-400 font-bold transition-all" id="expand-all-btn">
+                    <i class="fas fa-expand-alt mr-1"></i>Expand All
+                </button>
+            </div>
+
+            <!-- History Table -->
+            <div class="glass rounded-3xl overflow-hidden">
+                <div class="overflow-x-auto">
+                    <table class="w-full text-left">
+                        <thead class="bg-white/5 border-b border-white/5">
+                            <tr>
+                                <th class="px-6 py-5 text-[10px] uppercase font-bold text-slate-500 tracking-[2px] w-8"></th>
+                                <th class="px-6 py-5 text-[10px] uppercase font-bold text-slate-500 tracking-[2px]">License Key</th>
+                                <th class="px-6 py-5 text-[10px] uppercase font-bold text-slate-500 tracking-[2px]">Organization</th>
+                                <th class="px-6 py-5 text-[10px] uppercase font-bold text-slate-500 tracking-[2px]">Plan / Cycle</th>
+                                <th class="px-6 py-5 text-[10px] uppercase font-bold text-slate-500 tracking-[2px]">Status</th>
+                                <th class="px-6 py-5 text-[10px] uppercase font-bold text-slate-500 tracking-[2px]">Issued</th>
+                                <th class="px-6 py-5 text-[10px] uppercase font-bold text-slate-500 tracking-[2px]">First Activated</th>
+                                <th class="px-6 py-5 text-[10px] uppercase font-bold text-slate-500 tracking-[2px]">Expiry</th>
+                                <th class="px-6 py-5 text-[10px] uppercase font-bold text-slate-500 tracking-[2px] text-center">Renewals</th>
+                            </tr>
+                        </thead>
+                        <tbody id="history-table" class="divide-y divide-white/5"></tbody>
+                    </table>
+                </div>
+                <div id="empty-state" class="hidden px-8 py-20 text-center">
+                    <i class="fas fa-search text-4xl text-slate-700 mb-4"></i>
+                    <p class="text-slate-500 font-medium">No licenses match your filters.</p>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <script>
+        let token = localStorage.getItem('admin_token');
+        let allHistory = [];
+        let allExpanded = false;
+
+        function logout() {
+            localStorage.removeItem('admin_token');
+            location.href = 'admin.html';
+        }
+
+        async function loadHistory() {
+            if (!token) { location.href = 'admin.html'; return; }
+            try {
+                const res = await fetch('/admin/renewal-history', {
+                    headers: { 'Authorization': `Bearer ${token}` }
+                });
+                if (res.status === 401) { logout(); return; }
+                const data = await res.json();
+                if (!data.success) return;
+
+                allHistory = data.history;
+                renderStats(data.summary);
+                applyFilters();
+
+                document.getElementById('auth-guard').classList.add('hidden');
+                document.getElementById('app').classList.remove('hidden');
+            } catch (err) {
+                console.error(err);
+                document.getElementById('auth-guard').innerHTML =
+                    `<p class="text-red-400">Failed to connect to server.</p>`;
+            }
+        }
+
+        function renderStats(s) {
+            document.getElementById('s-total').textContent = s.totalLicenses;
+            document.getElementById('s-active').textContent = s.activeLicenses;
+            document.getElementById('s-renewals').textContent = s.totalRenewals;
+            document.getElementById('s-expiring').textContent = s.expiringSoon;
+            document.getElementById('s-lifetime').textContent = s.lifetimeLicenses;
+        }
+
+        function applyFilters() {
+            const search = document.getElementById('filter-search').value.toLowerCase();
+            const status = document.getElementById('filter-status').value;
+            const billing = document.getElementById('filter-billing').value;
+            const sort = document.getElementById('filter-sort').value;
+
+            let filtered = allHistory.filter(l => {
+                const matchSearch = !search ||
+                    l.key.toLowerCase().includes(search) ||
+                    (l.organizationName || '').toLowerCase().includes(search) ||
+                    (l.customerEmail || '').toLowerCase().includes(search);
+                const matchStatus = !status || l.status === status;
+                const matchBilling = !billing || l.billingCycle === billing;
+                return matchSearch && matchStatus && matchBilling;
+            });
+
+            if (sort === 'expiry') {
+                filtered.sort((a, b) => {
+                    if (!a.expiry) return 1;
+                    if (!b.expiry) return -1;
+                    return new Date(a.expiry) - new Date(b.expiry);
+                });
+            } else if (sort === 'renewals') {
+                filtered.sort((a, b) => b.renewalCount - a.renewalCount);
+            } else if (sort === 'created') {
+                filtered.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+            } else {
+                filtered.sort((a, b) => (a.organizationName || '').localeCompare(b.organizationName || ''));
+            }
+
+            document.getElementById('result-count').textContent = filtered.length;
+            renderTable(filtered);
+        }
+
+        function renderTable(data) {
+            const tbody = document.getElementById('history-table');
+            const empty = document.getElementById('empty-state');
+
+            if (data.length === 0) {
+                tbody.innerHTML = '';
+                empty.classList.remove('hidden');
+                return;
+            }
+            empty.classList.add('hidden');
+
+            let html = '';
+            let currentOrg = null;
+
+            data.forEach((l, idx) => {
+                const orgName = l.organizationName || 'Individual';
+                if (orgName !== currentOrg) {
+                    currentOrg = orgName;
+                    html += `
+                        <tr class="bg-emerald-500/5 border-y border-emerald-500/10">
+                            <td colspan="9" class="px-6 py-3">
+                                <div class="flex items-center gap-3">
+                                    <i class="fas fa-building text-emerald-500 text-xs"></i>
+                                    <span class="text-[10px] uppercase font-black tracking-[3px] text-emerald-500">${orgName}</span>
+                                </div>
+                            </td>
+                        </tr>`;
+                }
+
+                const statusStyle = getStatusStyle(l.status);
+                const expiryInfo = getExpiryInfo(l.expiry, l.billingCycle);
+                const cycleStyle = getCycleStyle(l.billingCycle);
+                const activatedStr = l.activatedAt ? new Date(l.activatedAt).toLocaleDateString() : '<span class="text-slate-600 italic text-xs">Not yet</span>';
+                const renewBadge = l.renewalCount > 0
+                    ? `<span class="badge bg-blue-500/10 text-blue-400">${l.renewalCount}×</span>`
+                    : `<span class="text-slate-600 text-xs">—</span>`;
+
+                html += `
+                    <tr class="license-row" onclick="toggleEvents('evt-${idx}', this)">
+                        <td class="px-6 py-5 text-center">
+                            <i class="fas fa-chevron-right text-slate-600 text-xs transition-transform duration-200" id="chevron-${idx}"></i>
+                        </td>
+                        <td class="px-6 py-5">
+                            <span class="font-mono font-bold text-emerald-400 bg-emerald-500/5 px-3 py-1 rounded-lg text-sm">${l.key}</span>
+                        </td>
+                        <td class="px-6 py-5">
+                            <div class="font-medium text-sm">${orgName}</div>
+                            <div class="text-xs text-slate-500">${l.customerEmail}</div>
+                        </td>
+                        <td class="px-6 py-5">
+                            <div class="text-xs font-bold text-slate-300">${l.planType}</div>
+                            <span class="badge ${cycleStyle} mt-1 inline-block">${l.billingCycle}</span>
+                        </td>
+                        <td class="px-6 py-5">
+                            <span class="badge ${statusStyle}">${l.status}</span>
+                        </td>
+                        <td class="px-6 py-5 text-xs text-slate-400">${new Date(l.createdAt).toLocaleDateString()}</td>
+                        <td class="px-6 py-5 text-xs text-slate-400">${activatedStr}</td>
+                        <td class="px-6 py-5 text-xs ${expiryInfo.cls}">${expiryInfo.label}</td>
+                        <td class="px-6 py-5 text-center">${renewBadge}</td>
+                    </tr>
+                    <tr id="evt-${idx}" class="event-panel">
+                        <td colspan="9" class="px-0 py-0">
+                            ${renderTimeline(l)}
+                        </td>
+                    </tr>`;
+            });
+
+            tbody.innerHTML = html;
+        }
+
+        function renderTimeline(l) {
+            if (!l.events || l.events.length === 0) {
+                return `<div class="px-16 py-6 text-sm text-slate-600 italic">No activation or renewal events recorded yet.</div>`;
+            }
+
+            let items = '';
+            l.events.forEach((e, i) => {
+                const isLast = i === l.events.length - 1;
+                const isRenew = e.action === 'renew';
+                const isSuccess = e.status === 'success';
+                const dotColor = isRenew ? (isSuccess ? 'bg-blue-400' : 'bg-red-500') : (isSuccess ? 'bg-emerald-400' : 'bg-red-500');
+                const iconColor = isRenew ? 'text-blue-400' : 'text-emerald-400';
+                const icon = isRenew ? 'fa-calendar-plus' : 'fa-bolt';
+                const actionLabel = isRenew ? 'RENEWED' : 'ACTIVATED';
+                const msgShort = e.message ? e.message.replace(/→/g, '→') : '';
+
+                items += `
+                    <div class="flex gap-4 ${!isLast ? 'mb-2' : ''}">
+                        <div class="flex flex-col items-center">
+                            <div class="timeline-dot ${dotColor} mt-1"></div>
+                            ${!isLast ? '<div class="timeline-line flex-1 mt-1"></div>' : ''}
+                        </div>
+                        <div class="pb-4 flex-1 min-w-0">
+                            <div class="flex flex-wrap items-center gap-3 mb-1">
+                                <span class="badge ${isRenew ? 'bg-blue-500/10 text-blue-400' : 'bg-emerald-500/10 text-emerald-400'}">
+                                    <i class="fas ${icon} mr-1 text-[9px]"></i>${actionLabel}
+                                </span>
+                                <span class="badge ${isSuccess ? 'bg-emerald-500/5 text-emerald-600' : 'bg-red-500/10 text-red-400'}">${e.status}</span>
+                                <span class="text-xs text-slate-500">${new Date(e.date).toLocaleString()}</span>
+                                <span class="text-xs text-slate-600 font-mono">IP: ${e.ipAddress}</span>
+                            </div>
+                            ${msgShort ? `<p class="text-xs text-slate-400 leading-relaxed">${msgShort}</p>` : ''}
+                        </div>
+                    </div>`;
+            });
+
+            // Current state summary footer
+            const expiryInfo = getExpiryInfo(l.expiry, l.billingCycle);
+            const footer = `
+                <div class="mt-4 pt-4 border-t border-white/5 flex flex-wrap gap-6 text-xs">
+                    <div><span class="text-slate-600 uppercase tracking-wider font-bold">Current Expiry</span><br>
+                        <span class="${expiryInfo.cls} font-bold">${expiryInfo.label}</span></div>
+                    <div><span class="text-slate-600 uppercase tracking-wider font-bold">Hardware ID</span><br>
+                        <span class="font-mono text-slate-400">${l.hwid ? l.hwid.substr(0,20)+'...' : '—'}</span></div>
+                    <div><span class="text-slate-600 uppercase tracking-wider font-bold">Total Renewals</span><br>
+                        <span class="font-bold text-blue-400">${l.renewalCount}</span></div>
+                </div>`;
+
+            return `<div class="bg-slate-950/50 border-y border-white/5 px-16 py-6">${items}${footer}</div>`;
+        }
+
+        function toggleEvents(id, row) {
+            const panel = document.getElementById(id);
+            const idx = id.split('-')[1];
+            const chevron = document.getElementById('chevron-' + idx);
+            const isOpen = panel.classList.contains('open');
+            panel.classList.toggle('open', !isOpen);
+            chevron.style.transform = isOpen ? '' : 'rotate(90deg)';
+        }
+
+        function expandAll() {
+            allExpanded = !allExpanded;
+            document.querySelectorAll('.event-panel').forEach((p, i) => {
+                p.classList.toggle('open', allExpanded);
+            });
+            document.querySelectorAll('[id^="chevron-"]').forEach(c => {
+                c.style.transform = allExpanded ? 'rotate(90deg)' : '';
+            });
+            document.getElementById('expand-all-btn').innerHTML = allExpanded
+                ? '<i class="fas fa-compress-alt mr-1"></i>Collapse All'
+                : '<i class="fas fa-expand-alt mr-1"></i>Expand All';
+        }
+
+        function getStatusStyle(s) {
+            switch (s) {
+                case 'active':  return 'bg-emerald-500/10 text-emerald-400';
+                case 'pending': return 'bg-amber-500/10 text-amber-400';
+                case 'expired': return 'bg-red-500/10 text-red-400';
+                default:        return 'bg-slate-500/10 text-slate-400';
+            }
+        }
+
+        function getCycleStyle(c) {
+            switch (c) {
+                case 'Lifetime': return 'bg-purple-500/10 text-purple-400';
+                case 'Yearly':   return 'bg-blue-500/10 text-blue-400';
+                default:         return 'bg-slate-500/10 text-slate-400';
+            }
+        }
+
+        function getExpiryInfo(expiry, billingCycle) {
+            if (!expiry || billingCycle === 'Lifetime') {
+                return { label: '♾ Lifetime', cls: 'text-purple-400 font-bold' };
+            }
+            const d = new Date(expiry);
+            const daysLeft = Math.ceil((d - new Date()) / (1000 * 60 * 60 * 24));
+            if (daysLeft < 0)  return { label: `Expired ${d.toLocaleDateString()}`, cls: 'text-red-400 font-bold' };
+            if (daysLeft <= 7)  return { label: `${d.toLocaleDateString()} (${daysLeft}d left!)`, cls: 'text-red-400 font-bold expiring-flash' };
+            if (daysLeft <= 30) return { label: `${d.toLocaleDateString()} (${daysLeft}d)`, cls: 'text-amber-400 font-bold' };
+            return { label: d.toLocaleDateString(), cls: 'text-slate-300' };
+        }
+
+        function exportCSV() {
+            const rows = [['License Key','Organization','Email','Plan','Billing Cycle','Status','Issued','First Activated','Expiry','Renewal Count','Event History']];
+            allHistory.forEach(l => {
+                const expiry = !l.expiry || l.billingCycle === 'Lifetime' ? 'Lifetime' : new Date(l.expiry).toLocaleDateString();
+                const activated = l.activatedAt ? new Date(l.activatedAt).toLocaleDateString() : 'Not Yet';
+                const events = l.events.map(e => `[${new Date(e.date).toLocaleString()}] ${e.action.toUpperCase()} (${e.status}): ${e.message}`).join(' | ');
+                rows.push([
+                    l.key, l.organizationName, l.customerEmail, l.planType, l.billingCycle,
+                    l.status, new Date(l.createdAt).toLocaleDateString(), activated, expiry, l.renewalCount, events
+                ]);
+            });
+
+            const csv = rows.map(r => r.map(c => `"${String(c).replace(/"/g,'""')}"`).join(',')).join('\n');
+            const blob = new Blob([csv], { type: 'text/csv' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `inzeedo-renewal-history-${new Date().toISOString().split('T')[0]}.csv`;
+            a.click();
+            URL.revokeObjectURL(url);
+        }
+
+        loadHistory();
+    </script>
+</body>
+</html>

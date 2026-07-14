@@ -308,6 +308,82 @@ exports.renew = async (req, res) => {
 };
 
 /**
+ * Returns full per-license renewal history for the Renewal History sheet.
+ * Groups all activate + renew events by license key and joins current License state.
+ */
+exports.renewalHistory = async (req, res) => {
+    try {
+        const [licenses, logs] = await Promise.all([
+            License.findAll({ order: [['createdAt', 'ASC']] }),
+            ActivationLog.findAll({
+                where: { action: ['activate', 'renew'] },
+                order: [['createdAt', 'ASC']]
+            })
+        ]);
+
+        // Index logs by licenseKey
+        const logsByKey = {};
+        logs.forEach(log => {
+            if (!logsByKey[log.licenseKey]) logsByKey[log.licenseKey] = [];
+            logsByKey[log.licenseKey].push(log);
+        });
+
+        // Build per-license history record
+        const history = licenses.map(lic => {
+            const events = (logsByKey[lic.key] || []).map(log => ({
+                date: log.createdAt,
+                action: log.action,
+                status: log.status,
+                message: log.message || '',
+                ipAddress: log.ipAddress || 'N/A'
+            }));
+
+            // Count how many successful renewals have occurred
+            const renewalCount = events.filter(e => e.action === 'renew' && e.status === 'success').length;
+            const firstActivation = events.find(e => e.action === 'activate' && e.status === 'success');
+
+            return {
+                key: lic.key,
+                organizationName: lic.organizationName || 'Individual',
+                customerEmail: lic.customerEmail,
+                planType: lic.planType,
+                billingCycle: lic.billingCycle,
+                status: lic.status,
+                hwid: lic.hwid,
+                createdAt: lic.createdAt,
+                activatedAt: lic.activatedAt || (firstActivation ? firstActivation.date : null),
+                expiry: lic.expiry,
+                renewalCount,
+                events
+            };
+        });
+
+        // Summary stats
+        const totalRenewals = history.reduce((sum, l) => sum + l.renewalCount, 0);
+        const expiringSoon = history.filter(l => {
+            if (!l.expiry) return false;
+            const daysLeft = Math.ceil((new Date(l.expiry) - new Date()) / (1000 * 60 * 60 * 24));
+            return daysLeft >= 0 && daysLeft <= 30;
+        }).length;
+
+        return res.json({
+            success: true,
+            summary: {
+                totalLicenses: licenses.length,
+                totalRenewals,
+                expiringSoon,
+                activeLicenses: licenses.filter(l => l.status === 'active').length,
+                lifetimeLicenses: licenses.filter(l => l.billingCycle === 'Lifetime').length
+            },
+            history
+        });
+    } catch (err) {
+        console.error('Renewal history error:', err);
+        return res.status(500).json({ success: false, message: 'Failed to fetch renewal history.' });
+    }
+};
+
+/**
  * Fetches all activation logs for the Admin Dashboard
  */
 exports.logs = async (req, res) => {
@@ -320,5 +396,22 @@ exports.logs = async (req, res) => {
     } catch (err) {
         console.error('Logs fetch error:', err);
         return res.status(500).json({ success: false, message: 'Failed to fetch logs.' });
+    }
+};
+
+/**
+ * Fetches activation logs for a specific license key
+ */
+exports.getLicenseLogs = async (req, res) => {
+    try {
+        const { key } = req.params;
+        const logs = await ActivationLog.findAll({
+            where: { licenseKey: key },
+            order: [['createdAt', 'DESC']]
+        });
+        return res.json({ success: true, logs });
+    } catch (err) {
+        console.error('License logs fetch error:', err);
+        return res.status(500).json({ success: false, message: 'Failed to fetch license logs.' });
     }
 };
