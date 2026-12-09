@@ -226,10 +226,16 @@
                                 <option value="Enterprise">Enterprise Plan</option>
                             </select>
                         </div>
-                        <div class="w-full lg:w-32">
-                            <label class="block text-[10px] uppercase font-bold text-slate-500 mb-2 ml-2">User Count</label>
+                        <div class="w-full lg:w-28">
+                            <label class="block text-[10px] uppercase font-bold text-slate-500 mb-2 ml-2">Keys</label>
                             <div class="bg-slate-950 rounded-2xl p-2 flex items-center gap-2 border border-white/5 h-[58px]">
                                 <input type="number" id="gen-count" value="1" min="1" max="100" class="w-full bg-transparent outline-none text-center font-bold">
+                            </div>
+                        </div>
+                        <div class="w-full lg:w-28">
+                            <label class="block text-[10px] uppercase font-bold text-slate-500 mb-2 ml-2">Devices/Key</label>
+                            <div class="bg-slate-950 rounded-2xl p-2 flex items-center gap-2 border border-white/5 h-[58px]">
+                                <input type="number" id="gen-seats" value="1" min="1" max="100" class="w-full bg-transparent outline-none text-center font-bold">
                             </div>
                         </div>
                         <button onclick="generateKeys()" class="btn-primary px-8 py-4 rounded-2xl font-bold text-white whitespace-nowrap h-[58px] min-w-[180px]">
@@ -270,6 +276,21 @@
                 </div>
             </div>
         </main>
+    </div>
+
+    <!-- Confirm Action Modal -->
+    <div id="confirm-modal" class="hidden fixed inset-0 z-[160] flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4">
+        <div class="glass rounded-3xl max-w-md w-full p-7 border border-white/10 shadow-2xl space-y-5">
+            <div class="flex items-center justify-between">
+                <h3 id="confirm-title" class="text-lg font-bold text-white">Confirm Action</h3>
+                <button onclick="closeConfirmModal()" class="text-slate-400 hover:text-white"><i class="fas fa-times"></i></button>
+            </div>
+            <p id="confirm-message" class="text-sm text-slate-300 leading-relaxed"></p>
+            <div class="flex gap-3 pt-2">
+                <button onclick="closeConfirmModal()" class="flex-1 py-3 rounded-xl border border-white/10 text-slate-300 hover:bg-white/5 text-sm font-semibold">Cancel</button>
+                <button id="confirm-ok-btn" class="flex-1 py-3 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-semibold">Confirm</button>
+            </div>
+        </div>
     </div>
 
     <!-- Renew License Modal -->
@@ -495,7 +516,10 @@
                         <td class="px-8 py-6">
                             <div class="text-sm font-medium text-slate-400">${l.customerEmail}</div>
                         </td>
-                        <td class="px-8 py-6 text-xs font-mono text-slate-500">${l.hwid ? l.hwid.substr(0,16)+'...' : '<span class="text-slate-700 italic">Unlinked</span>'}</td>
+                        <td class="px-8 py-6 text-xs font-mono text-slate-400">
+                            <div>${l.hwid ? l.hwid.substr(0,14)+'...' : '<span class="text-slate-600 italic">Unlinked</span>'}</div>
+                            <div class="text-[10px] text-emerald-400 font-sans font-semibold mt-0.5">${Array.isArray(l.devices) ? l.devices.length : (l.hwid ? 1 : 0)} / ${l.maxDevices || 1} seats</div>
+                        </td>
                         <td class="px-8 py-6">
                             <span class="status-badge px-3 py-1 rounded-full ${getStatusStyle(l.status)}">
                                 ${l.status}
@@ -505,8 +529,10 @@
                         <td class="px-8 py-6 text-right">
                             <div class="flex justify-end gap-2 opacity-0 group-hover:opacity-100 transition-all">
                                 <button onclick="openRenewModal('${l.key}', '${l.expiry}')" title="Renew License" class="w-9 h-9 rounded-lg bg-emerald-500/10 text-emerald-500 hover:bg-emerald-500 hover:text-white transition-all"><i class="fas fa-calendar-plus"></i></button>
+                                <button onclick="updateSeats('${l.key}', ${l.maxDevices || 1})" title="Edit Device Seats" class="w-9 h-9 rounded-lg bg-blue-500/10 text-blue-400 hover:bg-blue-500 hover:text-white transition-all"><i class="fas fa-laptop"></i></button>
                                 ${l.hwid ? `<button onclick="resetHWID('${l.key}')" title="Reset Hardware ID" class="w-9 h-9 rounded-lg bg-amber-500/10 text-amber-500 hover:bg-amber-500 hover:text-white transition-all"><i class="fas fa-rotate"></i></button>` : ''}
-                                <button class="w-9 h-9 rounded-lg bg-red-500/10 text-red-500 hover:bg-red-500 hover:text-white transition-all"><i class="fas fa-trash-can"></i></button>
+                                <button onclick="toggleRevoke('${l.key}', ${l.status === 'revoked'})" title="${l.status === 'revoked' ? 'Restore License' : 'Revoke License'}" class="w-9 h-9 rounded-lg ${l.status === 'revoked' ? 'bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500' : 'bg-amber-500/10 text-amber-500 hover:bg-amber-500'} hover:text-white transition-all"><i class="fas ${l.status === 'revoked' ? 'fa-unlock' : 'fa-ban'}"></i></button>
+                                <button onclick="deleteLicense('${l.key}')" title="Delete License" class="w-9 h-9 rounded-lg bg-red-500/10 text-red-500 hover:bg-red-500 hover:text-white transition-all"><i class="fas fa-trash-can"></i></button>
                             </div>
                         </td>
                     </tr>
@@ -514,6 +540,104 @@
             });
 
             tbody.innerHTML = html;
+        }
+
+        async function updateSeats(licenseKey, currentMax) {
+            const val = prompt(`Set max device seats for ${licenseKey} (1-100):`, currentMax);
+            if (!val) return;
+            try {
+                const res = await fetch('/admin/seats', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+                    body: JSON.stringify({ licenseKey, maxDevices: parseInt(val, 10) })
+                });
+                const data = await res.json();
+                if (data.success) {
+                    showToast(data.message);
+                    loadLicenses();
+                } else {
+                    showToast(data.message || 'Failed to update seats', 'error');
+                }
+            } catch {
+                showToast('Network error updating seats', 'error');
+            }
+        }
+
+        let pendingConfirmAction = null;
+        function openConfirmModal({ title, message, confirmText = 'Confirm', danger = true, onConfirm }) {
+            document.getElementById('confirm-title').innerText = title;
+            document.getElementById('confirm-message').innerText = message;
+            const btn = document.getElementById('confirm-ok-btn');
+            btn.innerText = confirmText;
+            btn.className = danger
+                ? 'flex-1 py-3 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-semibold'
+                : 'flex-1 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold';
+            pendingConfirmAction = onConfirm;
+            document.getElementById('confirm-modal').classList.remove('hidden');
+        }
+        function closeConfirmModal() {
+            pendingConfirmAction = null;
+            document.getElementById('confirm-modal').classList.add('hidden');
+        }
+        document.getElementById('confirm-ok-btn').addEventListener('click', async () => {
+            const fn = pendingConfirmAction;
+            closeConfirmModal();
+            if (fn) await fn();
+        });
+
+        async function toggleRevoke(licenseKey, isCurrentlyRevoked) {
+            const action = isCurrentlyRevoked ? 'Restore' : 'Revoke';
+            openConfirmModal({
+                title: `${action} License`,
+                message: `Are you sure you want to ${action.toLowerCase()} license ${licenseKey}?`,
+                confirmText: action,
+                danger: !isCurrentlyRevoked,
+                onConfirm: async () => {
+                    try {
+                        const res = await fetch('/admin/revoke', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+                            body: JSON.stringify({ licenseKey, revoked: !isCurrentlyRevoked })
+                        });
+                        const data = await res.json();
+                        if (data.success) {
+                            showToast(data.message);
+                            loadLicenses();
+                        } else {
+                            showToast(data.message || 'Failed to update status', 'error');
+                        }
+                    } catch {
+                        showToast('Network error updating status', 'error');
+                    }
+                }
+            });
+        }
+
+        async function deleteLicense(licenseKey) {
+            openConfirmModal({
+                title: 'Delete License',
+                message: `Permanently delete license ${licenseKey}? This action cannot be undone.`,
+                confirmText: 'Delete',
+                danger: true,
+                onConfirm: async () => {
+                    try {
+                        const res = await fetch('/admin/delete', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+                            body: JSON.stringify({ licenseKey })
+                        });
+                        const data = await res.json();
+                        if (data.success) {
+                            showToast(data.message);
+                            loadLicenses();
+                        } else {
+                            showToast(data.message || 'Failed to delete license', 'error');
+                        }
+                    } catch {
+                        showToast('Network error deleting license', 'error');
+                    }
+                }
+            });
         }
 
         function getStatusStyle(status) {
@@ -533,6 +657,7 @@
         async function generateKeys() {
             const organizationName = document.getElementById('gen-org').value;
             const userCount = document.getElementById('gen-count').value;
+            const maxDevices = document.getElementById('gen-seats').value;
             const email = document.getElementById('gen-email').value;
             const planType = document.getElementById('gen-plan').value;
 
@@ -546,6 +671,7 @@
                     body: JSON.stringify({ 
                         organizationName, 
                         userCount, 
+                        maxDevices,
                         email, 
                         planType, 
                         expiryMonths: 12 

@@ -11,6 +11,21 @@ const License = sequelize.define('License', {
         type: DataTypes.STRING,
         allowNull: true
     },
+    maxDevices: {
+        type: DataTypes.INTEGER,
+        allowNull: false,
+        defaultValue: 1
+    },
+    devices: {
+        type: DataTypes.JSON,
+        allowNull: false,
+        defaultValue: []
+    },
+    graceDays: {
+        type: DataTypes.INTEGER,
+        allowNull: false,
+        defaultValue: 7
+    },
     organization_id: {
         type: DataTypes.UUID,
         allowNull: true

@@ -1,9 +1,9 @@
 const License = require('../models/License');
 const ActivationLog = require('../models/ActivationLog');
 const forge = require('node-forge');
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
-const { Op } = require('sequelize');
 const mailService = require('../services/mailService');
 
 // Load Private Key with safety check
@@ -18,9 +18,6 @@ try {
     console.error('❌ CRITICAL: Failed to load RSA Private Key. Licenses cannot be signed.');
 }
 
-/**
- * Helper to log license activities
- */
 const logActivity = async (req, license, action, status, message) => {
     try {
         await ActivationLog.create({
@@ -38,33 +35,67 @@ const logActivity = async (req, license, action, status, message) => {
     }
 };
 
+function parseDevices(license) {
+    let list = license.devices;
+    if (typeof list === 'string') {
+        try { list = JSON.parse(list); } catch { list = []; }
+    }
+    if (!Array.isArray(list)) list = [];
+    if (license.hwid && !list.some((d) => d.hwid === license.hwid)) {
+        list.unshift({
+            hwid: license.hwid,
+            firstSeen: license.activatedAt || new Date().toISOString(),
+            lastSeen: new Date().toISOString(),
+            label: 'Primary'
+        });
+    }
+    return list;
+}
+
+function signCertificate(license, targetHwid, now = new Date()) {
+    const payload = JSON.stringify({
+        licenseKey: license.key,
+        hwid: targetHwid,
+        expiry: license.expiry,
+        graceDays: license.graceDays ?? 7,
+        maxDevices: license.maxDevices ?? 1,
+        plan: license.planType,
+        issuedAt: now.toISOString(),
+        serverTime: now.toISOString()
+    });
+
+    const md = forge.md.sha256.create();
+    md.update(payload, 'utf8');
+    const signature = forge.util.encode64(privateKey.sign(md));
+    return { payload, signature };
+}
+
+function generateSecureKey() {
+    const seg = () => crypto.randomBytes(3).toString('hex').toUpperCase().slice(0, 4);
+    return `POS-${seg()}-${seg()}-${seg()}`;
+}
+
 /**
- * Validates the license and signs a certificate for the client
+ * Validates the license, enforces multi-device seat limits, and signs a certificate.
  */
 exports.activate = async (req, res) => {
-    const { licenseKey, hwid } = req.body;
+    const { licenseKey, hwid, deviceLabel } = req.body;
 
     if (!licenseKey || !hwid) {
         return res.status(400).json({ success: false, message: 'License key and Hardware ID are required.' });
     }
 
     try {
-        const license = await License.findOne({ where: { key: licenseKey } });
+        const license = await License.findOne({ where: { key: String(licenseKey).trim() } });
 
         if (!license) {
             await logActivity(req, null, 'activate', 'failure', 'License key not found');
             return res.status(404).json({ success: false, message: 'License key not found. Please check your spelling.' });
         }
 
-        // Validation Logic
         if (license.status === 'revoked') {
             await logActivity(req, license, 'activate', 'failure', 'License revoked');
             return res.status(403).json({ success: false, message: 'This license has been revoked. Contact support.' });
-        }
-
-        if (license.hwid && license.hwid !== hwid) {
-            await logActivity(req, license, 'activate', 'failure', 'Hardware ID mismatch');
-            return res.status(403).json({ success: false, message: 'This license is already active on another device.' });
         }
 
         const now = new Date();
@@ -72,38 +103,51 @@ exports.activate = async (req, res) => {
             license.status = 'expired';
             await license.save();
             await logActivity(req, license, 'activate', 'failure', 'License expired');
-            return res.status(403).json({ success: false, message: 'Your license expired on ' + new Date(license.expiry).toLocaleDateString() });
+            return res.status(403).json({
+                success: false,
+                expired: true,
+                message: 'Your license expired on ' + new Date(license.expiry).toLocaleDateString()
+            });
         }
 
-        // Bind HWID if first time
-        if (!license.hwid) {
-            license.hwid = hwid;
-            license.status = 'active';
-            license.activatedAt = now;
-            await license.save();
+        const devices = parseDevices(license);
+        const maxDevices = Math.max(1, Number(license.maxDevices) || 1);
+        const existingIdx = devices.findIndex((d) => d.hwid === hwid);
+
+        if (existingIdx >= 0) {
+            devices[existingIdx].lastSeen = now.toISOString();
+            if (deviceLabel) devices[existingIdx].label = String(deviceLabel).slice(0, 64);
+        } else {
+            if (devices.length >= maxDevices) {
+                await logActivity(req, license, 'activate', 'failure', `Device limit reached (${devices.length}/${maxDevices})`);
+                return res.status(403).json({
+                    success: false,
+                    message: `Device limit reached (${devices.length}/${maxDevices} active). Reset a device or upgrade seats.`
+                });
+            }
+            devices.push({
+                hwid,
+                firstSeen: now.toISOString(),
+                lastSeen: now.toISOString(),
+                label: deviceLabel ? String(deviceLabel).slice(0, 64) : `Device ${devices.length + 1}`
+            });
         }
 
-        // Sign the certificate
+        if (!license.hwid) license.hwid = hwid;
+        if (!license.activatedAt) license.activatedAt = now;
+        license.devices = devices;
+        license.status = 'active';
+        await license.save();
+
         if (!privateKey) {
             return res.status(500).json({ success: false, message: 'Server configuration error (Keys missing).' });
         }
 
-        const payload = JSON.stringify({
-            licenseKey: license.key,
-            hwid: license.hwid,
-            expiry: license.expiry,
-            plan: license.planType,
-            issuedAt: now.toISOString()
-        });
+        const certificate = signCertificate(license, hwid, now);
 
-        const md = forge.md.sha256.create();
-        md.update(payload, 'utf8');
-        const signature = forge.util.encode64(privateKey.sign(md));
-
-        await logActivity(req, license, 'activate', 'success', 'License activated successfully');
-        console.log(`✅ Activated: ${licenseKey} for HWID: ${hwid}`);
-        return res.json({ success: true, certificate: { payload, signature } });
-
+        await logActivity(req, license, 'activate', 'success', `Activated (${devices.length}/${maxDevices} seats)`);
+        console.log(`✅ Activated: ${licenseKey} for HWID: ${hwid} (${devices.length}/${maxDevices})`);
+        return res.json({ success: true, certificate, serverTime: now.toISOString() });
     } catch (error) {
         console.error('Activation error:', error);
         return res.status(500).json({ success: false, message: 'Internal server error during activation.' });
@@ -111,49 +155,69 @@ exports.activate = async (req, res) => {
 };
 
 /**
- * Periodically re-signs a certificate to update local state (e.g. renewals)
+ * Periodically re-signs a certificate to update local state (renewals, expiry, clock sync).
  */
 exports.sync = async (req, res) => {
     const { licenseKey, hwid } = req.body;
-    
-    if (!licenseKey || !hwid) return res.status(400).json({ success: false });
+
+    if (!licenseKey || !hwid) return res.status(400).json({ success: false, message: 'Missing key or HWID.' });
 
     try {
-        const license = await License.findOne({ where: { key: licenseKey, hwid: hwid } });
-        
-        if (!license || license.status !== 'active') {
-            await logActivity(req, license, 'sync', 'failure', 'Invalid or inactive license');
-            return res.status(403).json({ success: false, message: 'Invalid or inactive license.' });
+        const license = await License.findOne({ where: { key: String(licenseKey).trim() } });
+
+        if (!license || license.status === 'revoked') {
+            await logActivity(req, license, 'sync', 'failure', 'Invalid or revoked license');
+            return res.status(403).json({ success: false, message: 'Invalid or revoked license.' });
         }
 
-        const payload = JSON.stringify({
-            licenseKey: license.key,
-            hwid: license.hwid,
-            expiry: license.expiry,
-            plan: license.planType,
-            issuedAt: new Date().toISOString()
-        });
+        const devices = parseDevices(license);
+        const deviceIdx = devices.findIndex((d) => d.hwid === hwid);
+        if (deviceIdx === -1) {
+            await logActivity(req, license, 'sync', 'failure', 'Device not registered on this license');
+            return res.status(403).json({ success: false, message: 'Device not authorized for this license.' });
+        }
 
-        const md = forge.md.sha256.create();
-        md.update(payload, 'utf8');
-        const signature = forge.util.encode64(privateKey.sign(md));
+        const now = new Date();
+        if (license.expiry && new Date(license.expiry) < now) {
+            if (license.status !== 'expired') {
+                license.status = 'expired';
+                await license.save();
+            }
+            await logActivity(req, license, 'sync', 'failure', 'License expired');
+            return res.status(403).json({
+                success: false,
+                expired: true,
+                message: 'Subscription expired on ' + new Date(license.expiry).toLocaleDateString()
+            });
+        }
 
+        if (license.status !== 'active') {
+            await logActivity(req, license, 'sync', 'failure', `License status is ${license.status}`);
+            return res.status(403).json({ success: false, message: 'License is not active.' });
+        }
+
+        if (!privateKey) {
+            return res.status(500).json({ success: false, message: 'Server keys missing.' });
+        }
+
+        devices[deviceIdx].lastSeen = now.toISOString();
+        license.devices = devices;
+        await license.save();
+
+        const certificate = signCertificate(license, hwid, now);
         await logActivity(req, license, 'sync', 'success', 'License synced successfully');
-        return res.json({ success: true, certificate: { payload, signature } });
+        return res.json({ success: true, certificate, serverTime: now.toISOString() });
     } catch (error) {
         console.error('Sync error:', error);
-        return res.status(500).json({ success: false });
+        return res.status(500).json({ success: false, message: 'Sync failed.' });
     }
 };
 
-/**
- * Lists all licenses for the Admin Dashboard
- */
 exports.list = async (req, res) => {
     try {
-        const licenses = await License.findAll({ 
+        const licenses = await License.findAll({
             order: [['createdAt', 'DESC']],
-            limit: 1000 
+            limit: 1000
         });
         return res.json({ success: true, licenses });
     } catch (err) {
@@ -162,42 +226,45 @@ exports.list = async (req, res) => {
     }
 };
 
-/**
- * Generates a batch of new license keys
- */
 exports.generate = async (req, res) => {
-    const { organizationName, userCount, email, planType, billingCycle, expiryMonths } = req.body;
-    
+    const { organizationName, userCount, email, planType, billingCycle, expiryMonths, maxDevices, graceDays } = req.body;
+
     if (!email) return res.status(400).json({ success: false, message: 'Customer email is required.' });
     if (!organizationName) return res.status(400).json({ success: false, message: 'Organization name is required.' });
 
     const keys = [];
-    const expiry = new Date();
-    expiry.setMonth(expiry.getMonth() + (expiryMonths || 12));
+    const isLifetime = billingCycle === 'Lifetime';
+    let expiry = null;
+    if (!isLifetime) {
+        expiry = new Date();
+        expiry.setMonth(expiry.getMonth() + (parseInt(expiryMonths, 10) || 12));
+    }
 
     try {
-        const count = parseInt(userCount || 1);
-        const batchCount = Math.min(count, 100); // Increased limit to 100
+        const count = parseInt(userCount || 1, 10);
+        const batchCount = Math.min(Math.max(1, count), 100);
+        const seats = Math.max(1, Math.min(parseInt(maxDevices || 1, 10), 100));
+        const grace = Math.max(0, Math.min(parseInt(graceDays ?? 7, 10), 30));
 
         for (let i = 0; i < batchCount; i++) {
-            const key = `POS-${Math.random().toString(36).substr(2, 9).toUpperCase()}`;
-            await License.create({ 
-                key, 
+            const key = generateSecureKey();
+            await License.create({
+                key,
                 organizationName,
-                customerEmail: email, 
+                customerEmail: email,
                 planType: planType || 'Essentials',
                 billingCycle: billingCycle || 'Yearly',
-                expiry, 
-                status: 'pending' 
+                maxDevices: seats,
+                devices: [],
+                graceDays: grace,
+                expiry,
+                status: 'pending'
             });
             keys.push(key);
         }
-        
-        console.log(`🎁 Generated ${batchCount} keys for ${organizationName} (${email})`);
-        
-        // Send Email to customer
-        await mailService.sendLicenseEmail(email, keys, planType || 'Essentials', organizationName, new Date());
 
+        console.log(`🎁 Generated ${batchCount} keys (${seats} device seat(s) each) for ${organizationName} (${email})`);
+        await mailService.sendLicenseEmail(email, keys, planType || 'Essentials', organizationName, new Date());
         return res.json({ success: true, keys });
     } catch (err) {
         console.error('Generation error:', err);
@@ -205,35 +272,84 @@ exports.generate = async (req, res) => {
     }
 };
 
-/**
- * Resets the hardware lock for a license key
- */
 exports.reset = async (req, res) => {
-    const { licenseKey } = req.body;
-    
+    const { licenseKey, hwid } = req.body;
+
     if (!licenseKey) return res.status(400).json({ success: false, message: 'License key is required.' });
 
     try {
         const license = await License.findOne({ where: { key: licenseKey } });
-        if (license) {
-            license.hwid = null;
-            license.status = 'pending';
+        if (!license) return res.status(404).json({ success: false, message: 'License key not found.' });
+
+        if (hwid) {
+            const remaining = parseDevices(license).filter((d) => d.hwid !== hwid);
+            license.devices = remaining;
+            if (license.hwid === hwid) {
+                license.hwid = remaining[0]?.hwid || null;
+            }
+            if (remaining.length === 0) license.status = 'pending';
             await license.save();
-            console.log(`🔄 Reset HWID for: ${licenseKey}`);
-            return res.json({ success: true, message: 'Hardware ID reset successfully. Customer can now activate on a new device.' });
+            await logActivity(req, license, 'reset', 'success', `Removed device ${hwid}`);
+            return res.json({ success: true, message: `Device removed. Remaining active devices: ${remaining.length}.` });
         }
-        return res.status(404).json({ success: false, message: 'License key not found.' });
+
+        license.hwid = null;
+        license.devices = [];
+        license.status = 'pending';
+        await license.save();
+        await logActivity(req, license, 'reset', 'success', 'All hardware locks reset');
+        console.log(`🔄 Reset all HWIDs for: ${licenseKey}`);
+        return res.json({ success: true, message: 'Hardware ID reset successfully. Customer can now activate on new device(s).' });
     } catch (err) {
         console.error('Reset error:', err);
         return res.status(500).json({ success: false, message: 'Failed to reset hardware lock.' });
     }
 };
 
-/**
- * Renews a license by extending the expiry date.
- * If the license is still active, extends from the current expiry.
- * If already expired, extends from today.
- */
+exports.revoke = async (req, res) => {
+    const { licenseKey, revoked = true } = req.body;
+    if (!licenseKey) return res.status(400).json({ success: false, message: 'License key is required.' });
+
+    try {
+        const license = await License.findOne({ where: { key: licenseKey } });
+        if (!license) return res.status(404).json({ success: false, message: 'License key not found.' });
+
+        if (revoked) {
+            license.status = 'revoked';
+        } else {
+            const isExpired = license.expiry && new Date(license.expiry) < new Date();
+            license.status = isExpired ? 'expired' : (license.hwid ? 'active' : 'pending');
+        }
+        await license.save();
+        await logActivity(req, license, revoked ? 'revoke' : 'restore', 'success', `Status set to ${license.status}`);
+        return res.json({ success: true, status: license.status, message: `License ${revoked ? 'revoked' : 'restored'}.` });
+    } catch (err) {
+        console.error('Revoke error:', err);
+        return res.status(500).json({ success: false, message: 'Failed to update license status.' });
+    }
+};
+
+exports.updateSeats = async (req, res) => {
+    const { licenseKey, maxDevices } = req.body;
+    const seats = parseInt(maxDevices, 10);
+    if (!licenseKey || !seats || seats < 1 || seats > 100) {
+        return res.status(400).json({ success: false, message: 'Valid licenseKey and maxDevices (1-100) required.' });
+    }
+
+    try {
+        const license = await License.findOne({ where: { key: licenseKey } });
+        if (!license) return res.status(404).json({ success: false, message: 'License key not found.' });
+
+        license.maxDevices = seats;
+        await license.save();
+        await logActivity(req, license, 'seats', 'success', `Updated maxDevices to ${seats}`);
+        return res.json({ success: true, maxDevices: seats, message: `Device seat limit updated to ${seats}.` });
+    } catch (err) {
+        console.error('Update seats error:', err);
+        return res.status(500).json({ success: false, message: 'Failed to update seat limit.' });
+    }
+};
+
 exports.renew = async (req, res) => {
     const { licenseKey, additionalMonths, lifetime } = req.body;
 
@@ -255,7 +371,6 @@ exports.renew = async (req, res) => {
         const previousExpiry = license.expiry;
 
         if (lifetime === true) {
-            // Lifetime: clear the expiry entirely
             license.expiry = null;
             license.billingCycle = 'Lifetime';
             license.status = 'active';
@@ -264,7 +379,6 @@ exports.renew = async (req, res) => {
             await logActivity(req, license, 'renew', 'success',
                 `License upgraded to Lifetime. Previous expiry: ${previousExpiry ? new Date(previousExpiry).toLocaleDateString() : 'N/A'}`
             );
-            console.log(`♾ Upgraded to Lifetime: ${licenseKey}`);
             return res.json({
                 success: true,
                 message: 'License upgraded to Lifetime successfully.',
@@ -273,12 +387,11 @@ exports.renew = async (req, res) => {
             });
         }
 
-        const months = parseInt(additionalMonths) || 12;
+        const months = parseInt(additionalMonths, 10) || 12;
         if (months < 1 || months > 120) {
             return res.status(400).json({ success: false, message: 'Additional months must be between 1 and 120.' });
         }
 
-        // Extend from current expiry if still in the future, otherwise extend from today
         const baseDate = (license.expiry && new Date(license.expiry) > new Date())
             ? new Date(license.expiry)
             : new Date();
@@ -290,27 +403,21 @@ exports.renew = async (req, res) => {
         await license.save();
 
         await logActivity(req, license, 'renew', 'success',
-            `License renewed for ${months} month(s). Previous expiry: ${previousExpiry ? new Date(previousExpiry).toLocaleDateString() : 'N/A'} → New expiry: ${baseDate.toLocaleDateString()}`
+            `License renewed for ${months} month(s). Previous expiry: ${previousExpiry ? new Date(previousExpiry).toLocaleDateString() : 'N/A'} -> New expiry: ${baseDate.toLocaleDateString()}`
         );
 
-        console.log(`🔁 Renewed: ${licenseKey} for ${months} month(s). New expiry: ${baseDate.toISOString()}`);
         return res.json({
             success: true,
             message: `License renewed successfully for ${months} month(s).`,
             newExpiry: baseDate.toISOString(),
             previousExpiry: previousExpiry
         });
-
     } catch (err) {
         console.error('Renewal error:', err);
         return res.status(500).json({ success: false, message: 'Failed to renew license.' });
     }
 };
 
-/**
- * Returns full per-license renewal history for the Renewal History sheet.
- * Groups all activate + renew events by license key and joins current License state.
- */
 exports.renewalHistory = async (req, res) => {
     try {
         const [licenses, logs] = await Promise.all([
@@ -321,14 +428,12 @@ exports.renewalHistory = async (req, res) => {
             })
         ]);
 
-        // Index logs by licenseKey
         const logsByKey = {};
         logs.forEach(log => {
             if (!logsByKey[log.licenseKey]) logsByKey[log.licenseKey] = [];
             logsByKey[log.licenseKey].push(log);
         });
 
-        // Build per-license history record
         const history = licenses.map(lic => {
             const events = (logsByKey[lic.key] || []).map(log => ({
                 date: log.createdAt,
@@ -338,7 +443,6 @@ exports.renewalHistory = async (req, res) => {
                 ipAddress: log.ipAddress || 'N/A'
             }));
 
-            // Count how many successful renewals have occurred
             const renewalCount = events.filter(e => e.action === 'renew' && e.status === 'success').length;
             const firstActivation = events.find(e => e.action === 'activate' && e.status === 'success');
 
@@ -348,6 +452,8 @@ exports.renewalHistory = async (req, res) => {
                 customerEmail: lic.customerEmail,
                 planType: lic.planType,
                 billingCycle: lic.billingCycle,
+                maxDevices: lic.maxDevices ?? 1,
+                devices: parseDevices(lic),
                 status: lic.status,
                 hwid: lic.hwid,
                 createdAt: lic.createdAt,
@@ -358,7 +464,6 @@ exports.renewalHistory = async (req, res) => {
             };
         });
 
-        // Summary stats
         const totalRenewals = history.reduce((sum, l) => sum + l.renewalCount, 0);
         const expiringSoon = history.filter(l => {
             if (!l.expiry) return false;
@@ -383,9 +488,6 @@ exports.renewalHistory = async (req, res) => {
     }
 };
 
-/**
- * Fetches all activation logs for the Admin Dashboard
- */
 exports.logs = async (req, res) => {
     try {
         const logs = await ActivationLog.findAll({
@@ -399,9 +501,6 @@ exports.logs = async (req, res) => {
     }
 };
 
-/**
- * Fetches activation logs for a specific license key
- */
 exports.getLicenseLogs = async (req, res) => {
     try {
         const { key } = req.params;
@@ -413,5 +512,22 @@ exports.getLicenseLogs = async (req, res) => {
     } catch (err) {
         console.error('License logs fetch error:', err);
         return res.status(500).json({ success: false, message: 'Failed to fetch license logs.' });
+    }
+};
+
+exports.remove = async (req, res) => {
+    const { licenseKey } = req.body;
+    if (!licenseKey) return res.status(400).json({ success: false, message: 'License key is required.' });
+
+    try {
+        const license = await License.findOne({ where: { key: licenseKey } });
+        if (!license) return res.status(404).json({ success: false, message: 'License key not found.' });
+
+        await logActivity(req, license, 'delete', 'success', `Deleted license ${licenseKey}`);
+        await license.destroy();
+        return res.json({ success: true, message: `License ${licenseKey} deleted.` });
+    } catch (err) {
+        console.error('Delete license error:', err);
+        return res.status(500).json({ success: false, message: 'Failed to delete license.' });
     }
 };

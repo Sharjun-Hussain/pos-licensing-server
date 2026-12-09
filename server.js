@@ -46,13 +46,20 @@ app.use((req, res, next) => {
     next();
 });
 
-// Rate Limiting (Prevent brute force on activation)
+// Rate Limiting (Prevent brute force on activation, sync, and admin auth)
 const limiter = rateLimit({
     windowMs: 15 * 60 * 1000, // 15 minutes
     max: 100, // limit each IP to 100 requests per windowMs
     message: { success: false, message: 'Too many requests, please try again later.' }
 });
+const authLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 30,
+    message: { success: false, message: 'Too many login attempts, please try again later.' }
+});
 app.use('/activate', limiter);
+app.use('/sync', limiter);
+app.use('/auth/login', authLimiter);
 
 // Routes
 app.get('/', (req, res) => res.redirect('/admin.html'));
@@ -61,8 +68,21 @@ app.use('/auth', require('./routes/authRoutes'));
 
 const PORT = process.env.PORT || 5050;
 
+// Safe SQLite column migration for existing databases
+async function ensureSchemaColumns() {
+    const cols = [
+        "ALTER TABLE Licenses ADD COLUMN maxDevices INTEGER NOT NULL DEFAULT 1;",
+        "ALTER TABLE Licenses ADD COLUMN devices TEXT NOT NULL DEFAULT '[]';",
+        "ALTER TABLE Licenses ADD COLUMN graceDays INTEGER NOT NULL DEFAULT 7;"
+    ];
+    for (const sql of cols) {
+        try { await sequelize.query(sql); } catch { /* column already exists */ }
+    }
+}
+
 // Database Sync and Start
-sequelize.sync().then(() => {
+sequelize.sync().then(async () => {
+    await ensureSchemaColumns();
     app.listen(PORT, () => {
         console.log(`✅ Super Secure License Server running on port ${PORT}`);
         console.log(`🚀 MVC Architecture Active.`);
