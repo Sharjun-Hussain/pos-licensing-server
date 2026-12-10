@@ -5,8 +5,8 @@ services:
       dockerfile: Dockerfile
     container_name: pos_license_server
     restart: always
-    env_file:
-      - .env
+    # env_file:
+    #   - .env
     environment:
       - TZ=Asia/Colombo
       - PORT=5050
@@ -28,4 +28,3 @@ services:
 networks:
   traefik:
     external: true
-
