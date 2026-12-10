@@ -1,0 +1,31 @@
+services:
+  license_server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: pos_license_server
+    restart: always
+    env_file:
+      - .env
+    environment:
+      - TZ=Asia/Colombo
+      - PORT=5050
+      - DB_STORAGE=/app/data/database.sqlite
+    volumes:
+      - ./data:/app/data
+      - ./keys:/app/keys
+      - ./backups:/app/backups
+      - ./logs:/app/logs
+    networks:
+      - traefik
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.license.rule=Host(`license.inzeedo.lk`)"
+      - "traefik.http.routers.license.entrypoints=websecure"
+      - "traefik.http.routers.license.tls.certresolver=le"
+      - "traefik.http.services.license.loadbalancer.server.port=5050"
+
+networks:
+  traefik:
+    external: true
+
