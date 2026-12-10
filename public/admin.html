@@ -226,16 +226,22 @@
                                 <option value="Enterprise">Enterprise Plan</option>
                             </select>
                         </div>
-                        <div class="w-full lg:w-28">
+                        <div class="w-full lg:w-24">
                             <label class="block text-[10px] uppercase font-bold text-slate-500 mb-2 ml-2">Keys</label>
                             <div class="bg-slate-950 rounded-2xl p-2 flex items-center gap-2 border border-white/5 h-[58px]">
                                 <input type="number" id="gen-count" value="1" min="1" max="100" class="w-full bg-transparent outline-none text-center font-bold">
                             </div>
                         </div>
-                        <div class="w-full lg:w-28">
-                            <label class="block text-[10px] uppercase font-bold text-slate-500 mb-2 ml-2">Devices/Key</label>
+                        <div class="w-full lg:w-24">
+                            <label class="block text-[10px] uppercase font-bold text-slate-500 mb-2 ml-2">Servers</label>
                             <div class="bg-slate-950 rounded-2xl p-2 flex items-center gap-2 border border-white/5 h-[58px]">
-                                <input type="number" id="gen-seats" value="1" min="1" max="100" class="w-full bg-transparent outline-none text-center font-bold">
+                                <input type="number" id="gen-servers" value="1" min="1" max="50" class="w-full bg-transparent outline-none text-center font-bold" title="Main Server PCs allowed">
+                            </div>
+                        </div>
+                        <div class="w-full lg:w-28">
+                            <label class="block text-[10px] uppercase font-bold text-slate-500 mb-2 ml-2">Total Seats</label>
+                            <div class="bg-slate-950 rounded-2xl p-2 flex items-center gap-2 border border-white/5 h-[58px]">
+                                <input type="number" id="gen-seats" value="1" min="1" max="100" class="w-full bg-transparent outline-none text-center font-bold" title="Total Server + Client PCs allowed">
                             </div>
                         </div>
                         <button onclick="generateKeys()" class="btn-primary px-8 py-4 rounded-2xl font-bold text-white whitespace-nowrap h-[58px] min-w-[180px]">
@@ -351,6 +357,50 @@
                         <i class="fas fa-check mr-2"></i>Confirm Renewal
                     </button>
                 </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Seats & Devices Manager Modal -->
+    <div id="seats-modal" class="hidden fixed inset-0 z-[155] flex items-center justify-center bg-slate-950/80 backdrop-blur-md p-4">
+        <div class="glass relative p-7 rounded-3xl w-full max-w-xl border border-white/10 shadow-2xl overflow-hidden max-h-[90vh] flex flex-col">
+            <div class="flex items-center justify-between mb-5">
+                <div>
+                    <h3 class="text-lg font-bold text-white flex items-center gap-2">
+                        <i class="fas fa-network-wired text-blue-400"></i> Seats &amp; Devices Manager
+                    </h3>
+                    <p id="seats-key-display" class="text-xs font-mono text-emerald-400 mt-0.5">—</p>
+                </div>
+                <button onclick="closeSeatsModal()" class="w-8 h-8 rounded-lg bg-white/5 hover:bg-white/10 text-slate-400 hover:text-white flex items-center justify-center">
+                    <i class="fas fa-times"></i>
+                </button>
+            </div>
+            <input type="hidden" id="seats-key-input">
+
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-5">
+                <div>
+                    <label class="block text-[10px] uppercase font-bold text-slate-500 mb-1.5">Locked Shop Name</label>
+                    <input type="text" id="seats-org-input" class="w-full bg-slate-950 border border-white/10 rounded-xl px-3 py-2.5 text-sm text-white outline-none focus:border-emerald-500">
+                </div>
+                <div>
+                    <label class="block text-[10px] uppercase font-bold text-slate-500 mb-1.5">Max Servers</label>
+                    <input type="number" id="seats-max-servers" min="1" max="50" class="w-full bg-slate-950 border border-white/10 rounded-xl px-3 py-2.5 text-sm text-white font-bold outline-none focus:border-blue-500">
+                </div>
+                <div>
+                    <label class="block text-[10px] uppercase font-bold text-slate-500 mb-1.5">Max Total Seats</label>
+                    <input type="number" id="seats-max-devices" min="1" max="100" class="w-full bg-slate-950 border border-white/10 rounded-xl px-3 py-2.5 text-sm text-white font-bold outline-none focus:border-emerald-500">
+                </div>
+            </div>
+
+            <div class="mb-2 flex items-center justify-between">
+                <span class="text-[10px] uppercase font-bold text-slate-400 tracking-wider">Registered Workstations</span>
+                <span id="seats-ip-warning" class="hidden text-[10px] font-bold text-amber-400 bg-amber-500/10 border border-amber-500/20 px-2.5 py-0.5 rounded-full"></span>
+            </div>
+            <div id="seats-devices-list" class="flex-1 overflow-y-auto space-y-2 max-h-60 pr-1 mb-5"></div>
+
+            <div class="flex gap-3 pt-2 border-t border-white/5">
+                <button onclick="closeSeatsModal()" class="flex-1 py-3 rounded-xl border border-white/10 text-slate-300 hover:bg-white/5 text-sm font-semibold">Close</button>
+                <button onclick="saveSeatsModal()" class="flex-1 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold">Save Limits</button>
             </div>
         </div>
     </div>
@@ -518,7 +568,11 @@
                         </td>
                         <td class="px-8 py-6 text-xs font-mono text-slate-400">
                             <div>${l.hwid ? l.hwid.substr(0,14)+'...' : '<span class="text-slate-600 italic">Unlinked</span>'}</div>
-                            <div class="text-[10px] text-emerald-400 font-sans font-semibold mt-0.5">${Array.isArray(l.devices) ? l.devices.length : (l.hwid ? 1 : 0)} / ${l.maxDevices || 1} seats</div>
+                            <div class="flex flex-wrap items-center gap-1.5 mt-1 font-sans">
+                                <span class="text-[10px] text-blue-400 font-semibold bg-blue-500/10 px-1.5 py-0.5 rounded">${l.serverCount ?? 0}/${l.maxServers || 1} srv</span>
+                                <span class="text-[10px] text-emerald-400 font-semibold bg-emerald-500/10 px-1.5 py-0.5 rounded">${Array.isArray(l.devices) ? l.devices.length : (l.hwid ? 1 : 0)}/${l.maxDevices || 1} seats</span>
+                                ${l.multiLocationWarning ? `<span title="Multiple public IPs detected: ${(l.distinctIps || []).join(', ')}" class="text-[10px] text-amber-400 font-bold bg-amber-500/15 border border-amber-500/30 px-1.5 py-0.5 rounded"><i class="fas fa-triangle-exclamation mr-1"></i>Multi-IP (${l.distinctIps.length})</span>` : ''}
+                            </div>
                         </td>
                         <td class="px-8 py-6">
                             <span class="status-badge px-3 py-1 rounded-full ${getStatusStyle(l.status)}">
@@ -529,7 +583,7 @@
                         <td class="px-8 py-6 text-right">
                             <div class="flex justify-end gap-2 opacity-0 group-hover:opacity-100 transition-all">
                                 <button onclick="openRenewModal('${l.key}', '${l.expiry}')" title="Renew License" class="w-9 h-9 rounded-lg bg-emerald-500/10 text-emerald-500 hover:bg-emerald-500 hover:text-white transition-all"><i class="fas fa-calendar-plus"></i></button>
-                                <button onclick="updateSeats('${l.key}', ${l.maxDevices || 1})" title="Edit Device Seats" class="w-9 h-9 rounded-lg bg-blue-500/10 text-blue-400 hover:bg-blue-500 hover:text-white transition-all"><i class="fas fa-laptop"></i></button>
+                                <button onclick="openSeatsModal('${l.key}')" title="Manage Seats & Devices" class="w-9 h-9 rounded-lg bg-blue-500/10 text-blue-400 hover:bg-blue-500 hover:text-white transition-all"><i class="fas fa-laptop"></i></button>
                                 ${l.hwid ? `<button onclick="resetHWID('${l.key}')" title="Reset Hardware ID" class="w-9 h-9 rounded-lg bg-amber-500/10 text-amber-500 hover:bg-amber-500 hover:text-white transition-all"><i class="fas fa-rotate"></i></button>` : ''}
                                 <button onclick="toggleRevoke('${l.key}', ${l.status === 'revoked'})" title="${l.status === 'revoked' ? 'Restore License' : 'Revoke License'}" class="w-9 h-9 rounded-lg ${l.status === 'revoked' ? 'bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500' : 'bg-amber-500/10 text-amber-500 hover:bg-amber-500'} hover:text-white transition-all"><i class="fas ${l.status === 'revoked' ? 'fa-unlock' : 'fa-ban'}"></i></button>
                                 <button onclick="deleteLicense('${l.key}')" title="Delete License" class="w-9 h-9 rounded-lg bg-red-500/10 text-red-500 hover:bg-red-500 hover:text-white transition-all"><i class="fas fa-trash-can"></i></button>
@@ -539,21 +593,106 @@
                 `;
             });
 
+            window.__licensesCache = licenses;
             tbody.innerHTML = html;
         }
 
-        async function updateSeats(licenseKey, currentMax) {
-            const val = prompt(`Set max device seats for ${licenseKey} (1-100):`, currentMax);
-            if (!val) return;
+        function closeSeatsModal() {
+            document.getElementById('seats-modal').classList.add('hidden');
+        }
+
+        function openSeatsModal(licenseKey) {
+            const lic = (window.__licensesCache || []).find((x) => x.key === licenseKey);
+            if (!lic) return;
+
+            document.getElementById('seats-key-display').innerText = lic.key;
+            document.getElementById('seats-key-input').value = lic.key;
+            document.getElementById('seats-org-input').value = lic.organizationName || '';
+            document.getElementById('seats-max-servers').value = lic.maxServers || 1;
+            document.getElementById('seats-max-devices').value = lic.maxDevices || 1;
+
+            const warnEl = document.getElementById('seats-ip-warning');
+            if (lic.multiLocationWarning) {
+                warnEl.classList.remove('hidden');
+                warnEl.innerText = `Warning: ${lic.distinctIps.length} public IPs (${lic.distinctIps.join(', ')})`;
+            } else {
+                warnEl.classList.add('hidden');
+            }
+
+            const listEl = document.getElementById('seats-devices-list');
+            const devices = Array.isArray(lic.devices) ? lic.devices : [];
+            if (devices.length === 0) {
+                listEl.innerHTML = '<div class="text-xs text-slate-500 py-4 text-center border border-dashed border-white/10 rounded-xl">No devices activated yet.</div>';
+            } else {
+                listEl.innerHTML = devices.map((d) => {
+                    const isSrv = d.role === 'server';
+                    return `
+                        <div class="flex items-center justify-between gap-3 bg-slate-950/70 border border-white/10 rounded-xl px-4 py-3">
+                            <div class="min-w-0">
+                                <div class="flex items-center gap-2">
+                                    <span class="text-[10px] font-bold px-2 py-0.5 rounded uppercase ${isSrv ? 'bg-blue-500/15 text-blue-400' : 'bg-emerald-500/15 text-emerald-400'}">${isSrv ? 'SERVER' : 'CLIENT'}</span>
+                                    <span class="text-sm font-semibold text-white truncate">${d.label || 'Workstation'}</span>
+                                </div>
+                                <div class="text-[11px] font-mono text-slate-400 mt-1 truncate">HWID: ${d.hwid}</div>
+                                <div class="text-[10px] text-slate-500 mt-0.5">
+                                    IP: ${d.lastIp || 'N/A'} · Last seen: ${d.lastSeen ? new Date(d.lastSeen).toLocaleString() : 'N/A'}
+                                </div>
+                            </div>
+                            <button onclick="removeSingleDevice('${lic.key}', '${d.hwid}')" title="Remove this device seat" class="shrink-0 w-8 h-8 rounded-lg bg-red-500/10 text-red-400 hover:bg-red-500 hover:text-white flex items-center justify-center transition-all">
+                                <i class="fas fa-trash-can text-xs"></i>
+                            </button>
+                        </div>
+                    `;
+                }).join('');
+            }
+
+            document.getElementById('seats-modal').classList.remove('hidden');
+        }
+
+        async function removeSingleDevice(licenseKey, hwid) {
+            openConfirmModal({
+                title: 'Remove Workstation Seat',
+                message: `Revoke access for device ${hwid.substring(0, 12)}... from license ${licenseKey}?`,
+                confirmText: 'Remove Seat',
+                danger: true,
+                onConfirm: async () => {
+                    try {
+                        const res = await fetch('/admin/reset', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+                            body: JSON.stringify({ licenseKey, hwid })
+                        });
+                        const data = await res.json();
+                        if (data.success) {
+                            showToast(data.message);
+                            await loadLicenses();
+                            openSeatsModal(licenseKey);
+                        } else {
+                            showToast(data.message || 'Failed to remove device', 'error');
+                        }
+                    } catch {
+                        showToast('Network error removing device', 'error');
+                    }
+                }
+            });
+        }
+
+        async function saveSeatsModal() {
+            const licenseKey = document.getElementById('seats-key-input').value;
+            const maxServers = parseInt(document.getElementById('seats-max-servers').value, 10);
+            const maxDevices = parseInt(document.getElementById('seats-max-devices').value, 10);
+            const organizationName = document.getElementById('seats-org-input').value.trim();
+
             try {
                 const res = await fetch('/admin/seats', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-                    body: JSON.stringify({ licenseKey, maxDevices: parseInt(val, 10) })
+                    body: JSON.stringify({ licenseKey, maxServers, maxDevices, organizationName })
                 });
                 const data = await res.json();
                 if (data.success) {
                     showToast(data.message);
+                    closeSeatsModal();
                     loadLicenses();
                 } else {
                     showToast(data.message || 'Failed to update seats', 'error');
@@ -657,6 +796,7 @@
         async function generateKeys() {
             const organizationName = document.getElementById('gen-org').value;
             const userCount = document.getElementById('gen-count').value;
+            const maxServers = document.getElementById('gen-servers').value;
             const maxDevices = document.getElementById('gen-seats').value;
             const email = document.getElementById('gen-email').value;
             const planType = document.getElementById('gen-plan').value;
@@ -671,6 +811,7 @@
                     body: JSON.stringify({ 
                         organizationName, 
                         userCount, 
+                        maxServers,
                         maxDevices,
                         email, 
                         planType, 

@@ -10,6 +10,7 @@ const sequelize = require('./config/db');
 const logger = require('./utils/logger');
 require('./services/backupService'); // Start Automated DB Backups
 const app = express();
+app.set('trust proxy', 1);
 
 const SECRET_TOKEN = process.env.APP_SECRET_TOKEN || 'INZEEDO_SECURE_2026_PROD';
 
@@ -72,6 +73,8 @@ const PORT = process.env.PORT || 5050;
 async function ensureSchemaColumns() {
     const cols = [
         "ALTER TABLE Licenses ADD COLUMN maxDevices INTEGER NOT NULL DEFAULT 1;",
+        "ALTER TABLE Licenses ADD COLUMN maxServers INTEGER NOT NULL DEFAULT 1;",
+        "ALTER TABLE Licenses ADD COLUMN serverHwid TEXT;",
         "ALTER TABLE Licenses ADD COLUMN devices TEXT NOT NULL DEFAULT '[]';",
         "ALTER TABLE Licenses ADD COLUMN graceDays INTEGER NOT NULL DEFAULT 7;"
     ];
